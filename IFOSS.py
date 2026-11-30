@@ -4,7 +4,7 @@ IFOSS: Isolation Forest + One-Sided Selection
 Standalone implementation of the IFOSS preprocessing framework.
 
 Input:
-    X : pandas DataFrame
+    X : pandas DataFrame   (TRAINING data only -- never include test patients)
     y : pandas Series or NumPy array
 
 Output:
@@ -34,6 +34,8 @@ from catboost import CatBoostClassifier
 # ============================================================
 
 # Replace with your dataset
+# IMPORTANT: X.csv / y.csv must contain the TRAINING split only
+# (the same rows as X_train.csv / y_train.csv used in Benchmark.py).
 
 X = pd.read_csv("X.csv")
 y = pd.read_csv("y.csv").iloc[:,0]
@@ -230,6 +232,7 @@ def apply_ifoss(
     return X_resampled, y_resampled
 # ------------------------------------------------------------
 # OPTUNA OBJECTIVE
+# (search ranges match Algorithm 1 in the manuscript)
 # ------------------------------------------------------------
 
 def objective(trial):
@@ -238,32 +241,31 @@ def objective(trial):
 
         "max_samples": trial.suggest_int(
             "max_samples",
-            1000,
+            500,
             len(X_train)
         ),
 
         "contamination": trial.suggest_float(
             "contamination",
             0.01,
-            0.50
+            0.30
         ),
 
         "max_features": trial.suggest_float(
             "max_features",
-            0.30,
+            0.20,
             1.00
         ),
 
-        "n_neighbors": trial.suggest_int(
+        "n_neighbors": trial.suggest_categorical(
             "n_neighbors",
-            1,
-            10
+            [3, 5, 7]
         ),
 
         "n_seeds_S": trial.suggest_int(
             "n_seeds_S",
-            100,
-            1000
+            50,
+            300
         )
 
     }
@@ -281,24 +283,24 @@ def objective(trial):
 
     )
 
-if len(cat_idx) > 0:
+    if len(cat_idx) > 0:
 
-    catboost.fit(
-        X_res,
-        y_res,
-        eval_set=(X_valid, y_valid),
-        cat_features=cat_idx,
-        use_best_model=True
-    )
+        catboost.fit(
+            X_res,
+            y_res,
+            eval_set=(X_valid, y_valid),
+            cat_features=cat_idx,
+            use_best_model=True
+        )
 
-else:
+    else:
 
-    catboost.fit(
-        X_res,
-        y_res,
-        eval_set=(X_valid, y_valid),
-        use_best_model=True
-    )
+        catboost.fit(
+            X_res,
+            y_res,
+            eval_set=(X_valid, y_valid),
+            use_best_model=True
+        )
 
     probability = catboost.predict_proba(X_valid)[:, 1]
 
@@ -317,7 +319,8 @@ print("Optimizing IFOSS...")
 print("=" * 60)
 
 study = optuna.create_study(
-    direction="maximize"
+    direction="maximize",
+    sampler=optuna.samplers.TPESampler(seed=SEED)
 )
 
 study.optimize(
@@ -333,7 +336,7 @@ print(best_params)
 
 
 # ------------------------------------------------------------
-# APPLY BEST IFOSS TO FULL DATASET
+# APPLY BEST IFOSS TO FULL TRAINING DATASET
 # ------------------------------------------------------------
 
 X_resampled, y_resampled = apply_ifoss(
@@ -364,6 +367,10 @@ pd.Series(y_resampled).to_csv(
     index=False
 )
 
+pd.Series(best_params).to_csv(
+    "best_params_IFOSS.csv"
+)
+
 
 # ------------------------------------------------------------
 # SUMMARY
@@ -378,6 +385,7 @@ print(f"Resampled samples: {len(X_resampled)}")
 print("\nSaved files")
 print("  X_IFOSS.csv")
 print("  y_IFOSS.csv")
+print("  best_params_IFOSS.csv")
 print("\nResampled Feature Matrix (first 5 rows)")
 print(X_resampled.head())
 
